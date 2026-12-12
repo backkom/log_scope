@@ -1849,6 +1849,49 @@ async fn get_log_source_changes(
 }
 
 #[tauri::command]
+async fn save_log_session_as(
+    session_id: u64,
+    destination_path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<u64, String> {
+    let trimmed_dest = destination_path.trim();
+    if trimmed_dest.is_empty() {
+        return Err("destination path is empty".to_string());
+    }
+
+    let source_path = {
+        let sources = state
+            .session_sources
+            .lock()
+            .map_err(|_| "log source state is unavailable".to_string())?;
+        sources
+            .get(&session_id)
+            .map(|source| source.path.clone())
+            .ok_or_else(|| "log session not found".to_string())?
+    };
+
+    let dest_path = PathBuf::from(trimmed_dest);
+    tauri::async_runtime::spawn_blocking(move || {
+        // Avoid truncating the source file when the user saves over the exact same path.
+        let is_same_file = source_path == dest_path
+            || match (fs::canonicalize(&source_path), fs::canonicalize(&dest_path)) {
+                (Ok(src), Ok(dst)) => src == dst,
+                _ => false,
+            };
+        if is_same_file {
+            return fs::metadata(&source_path)
+                .map(|meta| meta.len())
+                .map_err(|err| format!("failed to read source file metadata: {err}"));
+        }
+
+        fs::copy(&source_path, &dest_path)
+            .map_err(|err| format!("failed to save log file: {err}"))
+    })
+    .await
+    .map_err(|err| format!("save task failed: {err}"))?
+}
+
+#[tauri::command]
 fn close_log_session(
     session_id: u64,
     state: tauri::State<'_, AppState>,
@@ -3922,6 +3965,7 @@ pub fn update_app_menu(app_handle: &tauri::AppHandle) -> tauri::Result<()> {
     let open_file_item = MenuItem::with_id(app_handle, "open_file", "Open...", true, Some("CmdOrCtrl+O"))?;
     let connect_socket_item = MenuItem::with_id(app_handle, "connect_socket", "Connect Socket", true, Some("CmdOrCtrl+Shift+O"))?;
     let open_http_item = MenuItem::with_id(app_handle, "open_http_server", "Open from HTTP Server...", true, Some("CmdOrCtrl+Shift+H"))?;
+    let save_as_item = MenuItem::with_id(app_handle, "save_as", "Save As...", true, Some("CmdOrCtrl+Shift+S"))?;
 
     // The startup check records a newer version here. When present, the menu bar
     // shows a red dot and the update item carries a matching red icon.
@@ -3965,6 +4009,8 @@ pub fn update_app_menu(app_handle: &tauri::AppHandle) -> tauri::Result<()> {
             &connect_socket_item,
             &open_http_item,
             &open_recent_submenu,
+            &PredefinedMenuItem::separator(app_handle)?,
+            &save_as_item,
             &PredefinedMenuItem::separator(app_handle)?,
             &PredefinedMenuItem::quit(app_handle, Some("Quit LogScope"))?,
         ],
@@ -4036,7 +4082,11 @@ pub fn run() {
                 let id = event.id().0.as_str();
                 if id == "check_for_updates" {
                     update::check_for_updates(app_handle.clone());
-                } else if id == "open_file" || id == "connect_socket" || id == "open_http_server" {
+                } else if id == "open_file"
+                    || id == "connect_socket"
+                    || id == "open_http_server"
+                    || id == "save_as"
+                {
                     let _ = app_handle.emit(
                         "menu-event",
                         serde_json::json!({ "action": id }),
@@ -4156,6 +4206,7 @@ pub fn run() {
             reconnect_log_socket,
             get_log_socket_status,
             close_log_session,
+            save_log_session_as,
             get_log_source_changes,
             start_udp_discovery,
             stop_udp_discovery,

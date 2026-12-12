@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 import "./styles.css";
 import { HttpLogModal, type HttpServiceLogItem } from "./HttpLogModal";
@@ -1673,6 +1673,46 @@ function App() {
         setServerFilterText("");
       } else if (payload.action === "open_http_server") {
         setShowHttpModal(true);
+      } else if (payload.action === "save_as") {
+        const current = logFileRef.current;
+        if (!current) return;
+        const currentTab = tabsRef.current.find((tab) => tab.metadata.sessionId === current.sessionId);
+        const isRemoteSource =
+          current.path.startsWith("http://") ||
+          current.path.startsWith("https://") ||
+          current.path.startsWith("logscope-frame-v1://");
+        let defaultPath = "log.log";
+        if (!isRemoteSource) {
+          const baseName = current.path.split(/[\\/]/).pop()?.trim();
+          if (baseName) defaultPath = baseName;
+        } else {
+          const rawTitle = (currentTab?.title || "log").trim();
+          const sanitized = rawTitle.replace(/[\\/:*?"<>|]+/g, "_").replace(/^_+|_+$/g, "") || "log";
+          defaultPath = /\.(log|txt)$/i.test(sanitized) ? sanitized : `${sanitized}.log`;
+        }
+        save({
+          defaultPath,
+          filters: [
+            { name: "Log Files", extensions: ["log", "txt"] },
+            { name: "All Files", extensions: ["*"] },
+          ],
+        })
+          .then(async (targetPath) => {
+            if (!targetPath) return;
+            try {
+              await invoke<number>("save_log_session_as", {
+                sessionId: current.sessionId,
+                destinationPath: targetPath,
+              });
+              const savedName = targetPath.split(/[\\/]/).pop() || targetPath;
+              setTailNotice(`已另存为 ${savedName}`);
+            } catch (err) {
+              setTailNotice(`另存为失败: ${String(err)}`);
+            }
+          })
+          .catch((err) => {
+            setTailNotice(`另存为失败: ${String(err)}`);
+          });
       } else if (payload.action === "open_recent_file") {
         setFilePath(payload.path);
         void openPathsRef.current([payload.path]);

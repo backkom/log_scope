@@ -57,7 +57,8 @@
 
 主视图采用上下+左右的全局布局结构：
 
-顶部工具栏：
+顶部工具栏与菜单栏：
+- 原生 `File` 菜单提供 `Open...`、`Connect Socket`、`Open from HTTP Server...`、`Open Recent` 与 `Save As...`（`CmdOrCtrl+Shift+S`）。`Save As...` 通过系统保存对话框选择目标路径，并调用 Rust command `save_log_session_as(sessionId, destinationPath)` 在后台线程直接复制当前激活标签对应的数据源文件（支持本地文件、Socket 临时日志与 HTTP 缓存日志，不将大文件读入内存；若目标与源路径相同则跳过覆盖）。
 - 前端界面专注于暗色风格（移除 Light 配色），原生窗口标题栏与菜单栏保留系统默认外观；内置多套 Dark 配色方案（`monokai` 暗榄灰、`nord` 极夜蓝、`dracula` 暮夜紫、`forest` 松翠绿、`obsidian` 黑曜琥珀），在工具栏尾部提供配色切换按钮循环切换并持久化保存（与主 Viewer、Canvas Minimap 及弹窗共享主题 token），同时提供打开文件/连接 Socket/HTTP 日志服务器、暂停/恢复更新（仅作用于当前标签）、显示/隐藏左侧数据源栏、显示/隐藏顶部和右侧 Minimap，以及尾部的标记规则配置入口。标签页签取消激活态顶部亮边，未选中标签保留清晰边框以区分边界。
 
 底部状态栏：
