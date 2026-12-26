@@ -579,6 +579,95 @@ body.is-reordering-tabs {
   color: #f0f2ed;
 }
 
+.source-tab.is-context-open {
+  background: #3d4237;
+  box-shadow: inset 0 0 0 1px rgba(100, 168, 219, 0.55);
+}
+
+.source-tab.is-active.is-context-open {
+  background: #3d4237;
+  box-shadow:
+    inset 0 2px #64a8db,
+    inset 0 0 0 1px rgba(100, 168, 219, 0.55);
+}
+
+.tab-context-menu {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid #4c5246;
+  border-radius: 8px;
+  background: #232620;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  outline: none;
+  user-select: none;
+}
+
+.tab-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #dce1dc;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 7px 10px;
+  text-align: left;
+}
+
+.tab-context-menu-icon {
+  flex: 0 0 auto;
+  color: #9ba596;
+}
+
+.tab-context-menu-item:hover:not(:disabled),
+.tab-context-menu-item:focus-visible:not(:disabled) {
+  background: #3a4035;
+  color: #f4f7f4;
+  outline: none;
+}
+
+.tab-context-menu-item:hover:not(:disabled) .tab-context-menu-icon,
+.tab-context-menu-item:focus-visible:not(:disabled) .tab-context-menu-icon {
+  color: #64a8db;
+}
+
+.tab-context-menu-item:active:not(:disabled) {
+  background: #464d40;
+}
+
+.tab-context-menu-item:disabled {
+  color: #777d72;
+  cursor: not-allowed;
+}
+
+.tab-context-menu-item:disabled .tab-context-menu-icon {
+  color: #666c62;
+}
+
+.copy-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 10001;
+  padding: 7px 12px;
+  border: 1px solid #4c5246;
+  border-radius: 7px;
+  background: #232620;
+  color: #e4eae4;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+
 .viewer-toolbar .toolbar-buttons {
   display: flex;
   min-width: 0;

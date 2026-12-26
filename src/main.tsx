@@ -33,6 +33,12 @@ type SessionTab = {
 
 type TabDropEdge = "before" | "after";
 
+type TabContextMenuState = {
+  tabId: string;
+  x: number;
+  y: number;
+};
+
 type TabPointerDrag = {
   tabId: string;
   pointerId: number;
@@ -633,6 +639,9 @@ function App() {
   });
   const [draggingTabId, setDraggingTabId] = React.useState<string | null>(null);
   const [tabDropTarget, setTabDropTarget] = React.useState<{ tabId: string; edge: TabDropEdge } | null>(null);
+  const [tabContextMenu, setTabContextMenu] = React.useState<TabContextMenuState | null>(null);
+  const [copyToast, setCopyToast] = React.useState<string | null>(null);
+  const copyToastTimerRef = React.useRef<number | null>(null);
   const tabListRef = React.useRef<HTMLDivElement | null>(null);
   const tabPointerDragRef = React.useRef<TabPointerDrag | null>(null);
   const suppressTabClickRef = React.useRef<string | null>(null);
@@ -745,6 +754,20 @@ function App() {
 
   React.useEffect(() => { tabsRef.current = tabs; }, [tabs]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const contextMenuTab = tabContextMenu ? tabs.find((tab) => tab.id === tabContextMenu.tabId) ?? null : null;
+
+  React.useEffect(() => {
+    if (tabContextMenu && !contextMenuTab) {
+      setTabContextMenu(null);
+    }
+  }, [tabContextMenu, contextMenuTab]);
+
+  React.useEffect(() => () => {
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+      copyToastTimerRef.current = null;
+    }
+  }, []);
 
   const updateTabs = React.useCallback((update: (current: SessionTab[]) => SessionTab[]) => {
     const current = tabsRef.current;
@@ -813,7 +836,7 @@ function App() {
   }, []);
 
   const beginTabPointerDrag = React.useCallback((tabId: string, event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || event.pointerType === "touch") return;
+    if (event.button !== 0 || event.ctrlKey || event.pointerType === "touch") return;
     if (event.target instanceof Element && event.target.closest(".source-tab-close")) return;
     tabPointerDragRef.current = {
       tabId,
@@ -1941,10 +1964,50 @@ function App() {
     setIsOpening(false);
   };
 
+  const closeTabContextMenu = React.useCallback(() => {
+    setTabContextMenu(null);
+  }, []);
+
+  const openTabContextMenu = React.useCallback((tabId: string, event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setTabContextMenu({
+      tabId,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }, []);
+
+  const showCopyToast = React.useCallback((message: string) => {
+    setCopyToast(message);
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+    }
+    copyToastTimerRef.current = window.setTimeout(() => {
+      copyToastTimerRef.current = null;
+      setCopyToast((current) => (current === message ? null : current));
+    }, 1800);
+  }, []);
+
+  const copyTabText = React.useCallback(async (tab: SessionTab, target: "name" | "path") => {
+    const values = getTabCopyValues(tab);
+    if (!values) return;
+    const text = target === "name" ? values.fileName : values.filePath;
+    const label = target === "name" ? "文件名" : "文件路径";
+    try {
+      await invoke("copy_text_to_clipboard", { text });
+      setError(null);
+      showCopyToast(`已复制${label}`);
+    } catch (err) {
+      setError(`复制${label}失败: ${String(err)}`);
+    }
+  }, [showCopyToast]);
+
   const closeTab = (tabId: string) => {
     const currentTabs = tabsRef.current;
     const index = currentTabs.findIndex((tab) => tab.id === tabId);
     if (index < 0) return;
+    setTabContextMenu((current) => (current?.tabId === tabId ? null : current));
     const closing = currentTabs[index];
     pendingSyncRef.current.delete(closing.metadata.sessionId);
     sourceChangeVersionRef.current.delete(closing.metadata.sessionId);
@@ -3165,6 +3228,7 @@ function App() {
               tab={tab}
               tabs={tabs}
               isActive={tab.id === activeTabId}
+              isContextOpen={tabContextMenu?.tabId === tab.id}
               isDragging={tab.id === draggingTabId}
               dropEdge={tabDropTarget?.tabId === tab.id ? tabDropTarget.edge : null}
               onActivate={activateTab}
@@ -3174,6 +3238,7 @@ function App() {
               }}
               onClose={closeTab}
               onPointerDown={beginTabPointerDrag}
+              onContextMenu={openTabContextMenu}
             />
           ))}
         </div>
@@ -4472,6 +4537,23 @@ function App() {
         </div>,
         document.body
       )}
+      {tabContextMenu && contextMenuTab && createPortal(
+        <TabContextMenu
+          tab={contextMenuTab}
+          x={tabContextMenu.x}
+          y={tabContextMenu.y}
+          onClose={closeTabContextMenu}
+          onCopyFileName={(tab) => { void copyTabText(tab, "name"); }}
+          onCopyFilePath={(tab) => { void copyTabText(tab, "path"); }}
+        />,
+        document.body
+      )}
+      {copyToast && createPortal(
+        <div className="copy-toast" role="status" aria-live="polite">
+          {copyToast}
+        </div>,
+        document.body
+      )}
     </main>
   );
 }
@@ -4480,24 +4562,28 @@ type SourceTabItemProps = {
   tab: SessionTab;
   tabs: SessionTab[];
   isActive: boolean;
+  isContextOpen: boolean;
   isDragging: boolean;
   dropEdge: TabDropEdge | null;
   onActivate: (tabId: string) => Promise<void>;
   onClickSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
   onPointerDown: (tabId: string, event: React.PointerEvent<HTMLDivElement>) => void;
+  onContextMenu: (tabId: string, event: React.MouseEvent<HTMLDivElement>) => void;
 };
 
 function SourceTabItem({
   tab,
   tabs,
   isActive,
+  isContextOpen,
   isDragging,
   dropEdge,
   onActivate,
   onClickSelect,
   onClose,
   onPointerDown,
+  onContextMenu,
 }: SourceTabItemProps) {
   const statusText = tab.connectionStatus === "quota"
     ? "，临时存储已满"
@@ -4512,11 +4598,13 @@ function SourceTabItem({
     <div
       className={"source-tab"
         + (isActive ? " is-active" : "")
+        + (isContextOpen ? " is-context-open" : "")
         + (tab.dirty ? " has-updates" : "")
         + (isDragging ? " is-dragging" : "")
         + (dropEdge ? " drop-" + dropEdge : "")}
       role="presentation"
       onPointerDown={(event) => onPointerDown(tab.id, event)}
+      onContextMenu={(event) => onContextMenu(tab.id, event)}
     >
       <button
         type="button"
@@ -4560,6 +4648,183 @@ function SourceTabItem({
   );
 }
 
+type TabContextMenuProps = {
+  tab: SessionTab;
+  x: number;
+  y: number;
+  onClose: () => void;
+  onCopyFileName: (tab: SessionTab) => void;
+  onCopyFilePath: (tab: SessionTab) => void;
+};
+
+function TabContextMenu({
+  tab,
+  x,
+  y,
+  onClose,
+  onCopyFileName,
+  onCopyFilePath,
+}: TabContextMenuProps) {
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = React.useState({ left: x, top: y });
+  const copyValues = getTabCopyValues(tab);
+
+  React.useLayoutEffect(() => {
+    const margin = 8;
+    const rect = menuRef.current?.getBoundingClientRect();
+    if (!rect) {
+      setPosition({ left: x, top: y });
+      return;
+    }
+    const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+    setPosition({
+      left: Math.min(Math.max(margin, x), maxLeft),
+      top: Math.min(Math.max(margin, y), maxTop),
+    });
+  }, [x, y, tab.id]);
+
+  React.useEffect(() => {
+    menuRef.current?.focus({ preventScroll: true });
+  }, [x, y, tab.id]);
+
+  React.useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) {
+        return;
+      }
+      onClose();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (
+        event.key === "ArrowDown"
+        || event.key === "ArrowUp"
+        || event.key === "Home"
+        || event.key === "End"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        const items = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []
+        );
+        if (items.length === 0) return;
+        const activeIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+        let nextIndex = 0;
+        if (event.key === "ArrowDown") {
+          nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;
+        } else if (event.key === "ArrowUp") {
+          nextIndex = activeIndex < 0 ? items.length - 1 : (activeIndex - 1 + items.length) % items.length;
+        } else if (event.key === "Home") {
+          nextIndex = 0;
+        } else if (event.key === "End") {
+          nextIndex = items.length - 1;
+        }
+        items[nextIndex]?.focus();
+      }
+    };
+
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && menuRef.current?.contains(target)) {
+        return;
+      }
+      onClose();
+    };
+
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      ref={menuRef}
+      className="tab-context-menu"
+      role="menu"
+      aria-label="标签操作"
+      tabIndex={-1}
+      style={{ left: position.left, top: position.top }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="tab-context-menu-item"
+        disabled={copyValues === null}
+        title={copyValues ? copyValues.fileName : "仅本地文件标签支持"}
+        onClick={() => {
+          onCopyFileName(tab);
+          onClose();
+        }}
+      >
+        <svg
+          className="tab-context-menu-icon"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+        </svg>
+        <span>复制文件名</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="tab-context-menu-item"
+        disabled={copyValues === null}
+        title={copyValues ? copyValues.filePath : "仅本地文件标签支持"}
+        onClick={() => {
+          onCopyFilePath(tab);
+          onClose();
+        }}
+      >
+        <svg
+          className="tab-context-menu-icon"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        </svg>
+        <span>复制文件路径</span>
+      </button>
+    </div>
+  );
+}
+
 function getSourceKey(source: TabSource): string {
   if (source.kind === "socket") {
     return "socket:" + source.host.trim().toLowerCase() + ":" + source.port;
@@ -4567,6 +4832,23 @@ function getSourceKey(source: TabSource): string {
   let path = source.path.trim().split(String.fromCharCode(92)).join("/").replace(/\/+$/, "");
   if (navigator.userAgent.toLowerCase().includes("windows")) path = path.toLowerCase();
   return "file:" + path;
+}
+
+function normalizeDisplayFilePath(path: string): string {
+  if (path.startsWith("\\\\?\\UNC\\")) {
+    return "\\\\" + path.slice(8);
+  }
+  if (path.startsWith("\\\\?\\")) {
+    return path.slice(4);
+  }
+  return path;
+}
+
+function getTabCopyValues(tab: SessionTab): { fileName: string; filePath: string } | null {
+  if (tab.source.kind !== "file") return null;
+  const filePath = normalizeDisplayFilePath(tab.source.path);
+  const fileName = getFileTabTitle(filePath);
+  return { fileName, filePath };
 }
 
 function getFileTabTitle(path: string): string {
