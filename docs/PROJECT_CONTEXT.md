@@ -1,6 +1,6 @@
 # 项目上下文
 
-最后更新：2026-12-05
+最后更新：2026-12-26
 
 本文档是 `log_scope` 的长期项目记忆。后续 AI agent 和开发者在做项目决策前应先阅读本文档；当需求、架构、取舍或实现细节发生变化时，必须同步更新本文档。
 
@@ -18,7 +18,7 @@
 
 ## 数据来源
 
-应用支持两类数据输入。
+应用支持三类数据输入。
 
 1. 文件 tail 模式
    - 打开用户选择的文件。
@@ -30,10 +30,23 @@
    - 使用本项目定义的协议接收数据。
    - 协议由本项目设计，不继承 CudaText 的模型。
 
+3. HTTP 日志服务器模式
+   - 通过工具栏按钮或 File 菜单打开“HTTP 日志服务器”弹窗，设置并保存日志服务器 URL 到 `state-v1.json`（`httpServerUrl` 与 `recentHttpServers`）。
+   - HTTP 日志和自动更新共用 Rustls 的 `ring` provider。应用入口在构造 HTTP 客户端前注册它，满足 `reqwest` 的 `rustls-no-provider` 配置。
+   - 前端通过 Rust command `fetch_http_service_logs` 请求服务端 `GET /api/service_logs/recent`，支持按 Project 二级标签、Package 三级标签以及 `rid`、`rolename`、`udid` 过滤（含历史条件记录与有过滤条件时 5 秒自动刷新），列表展示包含平台图标、上下文（`rid` / 角色 / 服务器地址）、文件大小与保护状态。
+   - HTTP 弹窗提供「服务日志」和「收藏」标签页。行首星标切换收藏，按规范化服务器 URL 与日志 ID 去重，收藏的服务器地址与列表元数据存入 WebView 本地存储。收藏不受查询条件限制，单击条目连接原服务器打开日志。
+   - 「按 ID 查询」使用当前服务器的 `GET /api/service_logs/{log_id}/meta` 精确查询，支持手动输入或从原生剪贴板粘贴并立即查询。结果可打开或收藏。
+   - 各日志列表支持通过原生剪贴板复制日志 ID、UDID，以及每条上下文中的 RID 和角色名，成功提示保留 2 秒。
+   - HTTP 弹窗尺寸随窗口可用空间设定，切换标签页时保持一致。日志行采用约 29 px 的单行布局，长字段截断并支持悬停查看全文，同一日志的多条上下文可在单元格内横向滚动。
+   - 用户选择日志并确认后立即打开标签页，Rust command `open_http_log` 创建临时缓存文件（`std::env::temp_dir()/log_scope/http/`）并异步流式下载初始日志，同时复用 `LogSession` 虚拟化展示、Marker 解析、查找和 follow tail。
+   - 服务端（`qq-bot-notifier`）新增 `GET /api/service_logs/{log_id}/meta` 返回实际文件大小，并在 `GET /api/service_logs/{log_id}/download?offset=<bytes>` 支持按字节偏移增量拉取（未变化返回 `204`，截断返回 `X-Log-Truncated: 1`）。
+   - 激活且未暂停的 HTTP 标签通过 `refresh_log_file` 增量同步服务端追加字节；非活跃或已暂停的 HTTP 标签通过 `get_log_source_changes` 每 1.5 秒查询 `/meta` 检查远程文件大小变化，展示标签页更新提示点，切回或恢复后再同步内容。关闭标签页或退出应用时取消下载并清理临时文件。
+
 应用需要记住历史数据来源：
 
 - 最近打开的文件路径。
 - 最近连接过的 IP/端口组合。
+- 最近使用的 HTTP 日志服务器 URL（`httpServerUrl` 与 `recentHttpServers`，最多保留 10 条）。
 - 最近 socket 连接记录的展示名需要尽量与“连接 Socket”发现列表一致，优先显示 `hostname · ip:port`；若缺少 hostname，则至少显示 `ip:port`。
 - `lastSource` 恢复 socket 时也要保留 `hostname`；不能因为自动重连时只拿到 `host/port` 就把 recent 记录里已有的 hostname 覆盖成空。
 - 后续可按需要保存每个数据源的展示、搜索、过滤状态。
@@ -44,11 +57,13 @@
 
 主视图采用上下+左右的全局布局结构：
 
-顶部工具栏：
-- 提供暂停/恢复更新、显示/隐藏左侧数据源栏、显示/隐藏顶部和右侧 Minimap 的按钮；多标签实现后，暂停/恢复仅作用于当前标签。
+顶部工具栏与菜单栏：
+- 原生 `File` 菜单提供 `Open...`、`Connect Socket`、`Open from HTTP Server...`、`Open Recent` 与 `Save As...`（`CmdOrCtrl+Shift+S`）。`Save As...` 通过系统保存对话框选择目标路径，并调用 Rust command `save_log_session_as(sessionId, destinationPath)` 在后台线程直接复制当前激活标签对应的数据源文件（支持本地文件、Socket 临时日志与 HTTP 缓存日志，不将大文件读入内存；若目标与源路径相同则跳过覆盖）。
+- 前端界面专注于暗色风格（移除 Light 配色），原生窗口标题栏与菜单栏保留系统默认外观；内置多套 Dark 配色方案（`monokai` 暗榄灰、`nord` 极夜蓝、`dracula` 暮夜紫、`forest` 松翠绿、`obsidian` 黑曜琥珀），在工具栏尾部提供配色切换按钮循环切换并持久化保存（与主 Viewer、Canvas Minimap 及弹窗共享主题 token），同时提供打开文件/连接 Socket/HTTP 日志服务器、暂停/恢复更新（仅作用于当前标签）、显示/隐藏左侧数据源栏、显示/隐藏顶部和右侧 Minimap，以及尾部的标记规则配置入口。标签页签取消激活态顶部亮边，未选中标签保留清晰边框以区分边界。
 
 底部状态栏：
 - 全局固定在应用底部，不参与 viewer 高度计算，集中展示文件大小、总行数、索引耗时、查找耗时和 marker 总数；当前路径只显示在桌面窗口标题中。
+- Rust 侧对打开文件路径执行 `fs::canonicalize` 后会剥离安全可回退的 Windows `\\?\` / `\\?\UNC\` 扩展路径前缀（通过二次 `fs::canonicalize` 验证指向同一文件），并在加载 `state-v1.json` 时同步清理遗留的 `\\?\` 前缀。
 - 尾部提供日志着色三态图标按钮（完整着色、仅 severity、关闭）以及 跟随 Tail/阅读锁定 切换按钮。
 
 中间主工作区分为左、中、右：
@@ -74,6 +89,7 @@
 中部（Viewer 核心区）：
 - 以只读文本编辑器风格展示 log。
 - 显示行号。
+- 无打开数据源时在空状态居中展示快捷入口（打开本地文件、连接 Socket、HTTP 服务器及快捷键提示），同时继续支持拖拽文件打开；空状态显示期间不渲染背后的侧边栏、空标签栏与顶部/右侧 Minimap 视图，且空状态容器位置固定、不响应鼠标滚轮滚动。
 - 支持查找、定位和跳转。
 - 行号跳转通过 `^+G`（Control+G）触发居中覆盖浮层；回车只结束输入并把焦点交还给 viewer。
 - 查找浮层中按回车执行查找后，应把 DOM 焦点交还给 viewer，使后续 `F3` 可继续触发查找下一个。
@@ -104,7 +120,7 @@
 - 只有激活且未暂停的标签刷新正文、行索引和 Marker。非活跃文件及暂停中的活跃文件每 1.5 秒批量检查大小与修改时间；Socket 在完整 frame 写入并 flush 后发送变更事件，最多每 100 毫秒一次。连接状态事件带递增版本，避免迟到事件覆盖较新状态。标签收到变化后显示提示；切入后，刷新和可见行读取完成且源没有再次变化才清除提示，暂停期间保留提示。
 - 文件先注册为轻量 session，激活时才建索引。通常只保留活跃 session 的索引；Socket reader 在后台继续接收并追加到唯一临时日志。最多同时连接 4 个 Socket；临时日志单源上限 256 MiB、全局上限 1 GiB，达到限额后在完整 frame 边界停止接收并保留现有内容。
 - 显式关闭 session 会移除索引；关闭 Socket 会 shutdown reader 并异步删除临时文件，应用退出时也请求关闭和清理。远端断开后保留已收日志，可手动重连；达到存储限额的 session 不允许重连。
-- 右键点击标签页（含 macOS Ctrl+Click）弹出暗色上下文菜单，且不切换当前激活标签；本地文件标签支持通过既有 Rust command `copy_text_to_clipboard` 将实际文件名（非去重后缀）或完整文件路径（去除 Windows `\\?\` / `\\?\UNC\` 前缀）复制到系统剪贴板并显示短时悬浮提示；Socket 标签的上述文件复制项保持禁用状态。
+- 右键点击标签页（含 macOS Ctrl+Click）弹出跟随当前暗色主题 token 的上下文菜单，且不切换当前激活标签；本地文件标签支持通过既有 Rust command `copy_text_to_clipboard` 将实际文件名（非去重后缀）或完整文件路径（去除 Windows `\\?\` / `\\?\UNC\` 前缀）复制到系统剪贴板并显示短时悬浮提示；Socket / HTTP 等非本地文件标签的上述文件复制项保持禁用状态。
 - 详细接口、交互边界和待完成的双平台验证见 [多数据源标签页实施计划](IMPLEMENTATION_PLAN.md#阶段-9多数据源标签页)。
 
 当前采用：
@@ -304,7 +320,7 @@ Frame 格式：
 - 最近连接 socket：host、port、显示名、最近打开时间，最多保留 12 条。
 - 最近数据源：记录上一次打开的是文件还是 socket endpoint；启动时不自动打开或连接，用户可从数据源面板主动恢复。
 - 收藏（Favorites）：文件路径或 socket endpoint、自定义显示名、颜色标签，最多保留 50 条；收藏只出现在原生应用菜单，不在页面内渲染列表。
-- 低风险 UI 状态：follow tail、顶部全局 marker 条显示状态、右侧 minimap 显示状态、日志着色模式、最近搜索词和查找选项。
+- 低风险 UI 状态：Dark 配色方案（`monokai` / `nord` / `dracula` / `forest` / `obsidian`）、follow tail、顶部全局 marker 条显示状态、右侧 minimap 显示状态、日志着色模式、最近搜索词和查找选项。
 
 Rust command：
 
