@@ -39,9 +39,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDNEY0N0QzM0RCRTNFRDEKUldUUlByNDkwMGRQL1A3VWNLNmFuendMRVNSbEFsblF1Zzl0THR2WmRxS0lzT1dwRVFqeUgrbVkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhBMjJDNjM2NEVDMTcwN0MKUldSOGNNRk9Oc1lpaXFGT1lGbyt5UWVkQzRWR0c4Ry9zQzVxbFFtNXNzL3hsWjdIbnpQb21YNkMK",
       "endpoints": [
-        "https://github.com/backkom/log_scope/releases/latest/download/latest.json"
+        "https://leafserver.work:9443/downloads/log-scope/{{target}}/latest.json"
       ],
       "requireSignedVersion": true,
       "windows": {

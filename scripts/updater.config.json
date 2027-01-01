@@ -1,0 +1,13 @@
+{
+  "appSlug": "log-scope",
+  "downloadBaseUrl": "https://leafserver.work:9443/downloads/log-scope",
+  "remoteUploadDir": "/home/leaf/public_download/log-scope",
+  "ssh": {
+    "lanSubnetPrefix": "192.168.50.",
+    "lanAlias": "toolkit",
+    "remoteAlias": "toolkit_remote"
+  },
+  "macos": {
+    "universal": true
+  }
+}

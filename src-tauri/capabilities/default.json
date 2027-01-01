@@ -2,5 +2,12 @@
   "identifier": "default",
   "description": "Default desktop permissions for log_scope",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-set-title", "dialog:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "dialog:default",
+    "process:allow-restart",
+    "updater:allow-check",
+    "updater:allow-download-and-install"
+  ]
 }

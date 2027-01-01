@@ -10,7 +10,11 @@
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build",
+    "tauri:build": "node scripts/tauri-build.js",
+    "publish:manifest": "node scripts/publish-desktop.js manifest",
+    "publish:upload": "node scripts/publish-desktop.js upload",
+    "publish:desktop": "node scripts/tauri-build.js && node scripts/publish-desktop.js manifest && node scripts/publish-desktop.js upload",
+    "version:set": "node scripts/set-version.js",
     "icons:sync": "tauri icon src-tauri/icons/icon.png --output src-tauri/icons",
     "patch": "node scripts/bump-patch.mjs",
     "checktsc": "tsc --noEmit",
@@ -20,6 +24,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

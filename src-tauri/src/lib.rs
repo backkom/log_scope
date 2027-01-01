@@ -17,6 +17,10 @@ use tauri::menu::{IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 mod http_log;
 mod update;
+use update::{
+    force_desktop_reinstall, get_desktop_build_info, get_desktop_latest_manifest_info,
+    set_available_desktop_update,
+};
 
 #[derive(Clone, Debug, serde::Deserialize)]
 struct MarkerKeywordRule {
@@ -4070,19 +4074,21 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
             let app_handle = app.handle();
+            #[cfg(any(target_os = "macos", windows))]
+            {
+                app_handle.plugin(tauri_plugin_process::init())?;
+                app_handle.plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let _ = update_app_menu(app_handle);
-            update::check_for_updates_on_startup(app_handle.clone());
 
 
             app.on_menu_event(move |app_handle, event| {
                 let id = event.id().0.as_str();
-                if id == "check_for_updates" {
-                    update::check_for_updates(app_handle.clone());
-                } else if id == "open_file"
+                if id == "check_for_updates"
+                    || id == "open_file"
                     || id == "connect_socket"
                     || id == "open_http_server"
                     || id == "save_as"
@@ -4234,7 +4240,11 @@ pub fn run() {
             refresh_log_file,
             rescan_log_markers,
             search_log_text,
-            update_marker_config
+            update_marker_config,
+            get_desktop_build_info,
+            get_desktop_latest_manifest_info,
+            force_desktop_reinstall,
+            set_available_desktop_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running log_scope");

@@ -1,6 +1,6 @@
 # 项目上下文
 
-最后更新：2026-12-26
+最后更新：2027-01-01
 
 本文档是 `log_scope` 的长期项目记忆。后续 AI agent 和开发者在做项目决策前应先阅读本文档；当需求、架构、取舍或实现细节发生变化时，必须同步更新本文档。
 
@@ -365,12 +365,13 @@ Rust command：
 
 阶段 8 第一版采用 Tauri 原生打包能力，产品名为 `LogScope`，bundle identifier 为 `com.logscope.viewer`。
 
-当前打包入口：
+当前打包与发布入口（已接入 `desktop-publish-updater` 自建服务器闭环）：
 
-- macOS：`yarn run package:macos`，内部执行 `scripts/package-macos.sh`，默认生成未签名 `.app` 和 `.dmg`。本机 macOS 已验证可产出 `src-tauri/target/release/bundle/macos/LogScope.app` 和 `src-tauri/target/release/bundle/dmg/LogScope_0.1.0_aarch64.dmg`。如需签名/公证，配置 Tauri 所需证书环境后使用 `LOGSCOPE_SIGN=1` 或脚本 `--sign`。
-- Windows：`yarn run package:windows`，内部执行 `scripts/package-windows.ps1`，默认请求 Tauri 生成 `nsis,msi` 安装包；该脚本必须在 Windows 主机执行，macOS 当前只维护脚本内容，实际安装包待 Windows 验证。
-
-仓库不提供手动把安装包复制到共享目录的发布脚本：原 `scripts/publish.mjs` 与 `yarn run publish`（依赖 `LOGSCOPE_PUBLISH_DIR`）已移除。分发与升级由应用内自动更新承担（见下），不再依赖手工搬运产物。
+- 配置中心：`scripts/updater.config.json`（`appSlug: "log-scope"`，`downloadBaseUrl: "https://leafserver.work:9443/downloads/log-scope"`，`remoteUploadDir: "/home/leaf/public_download/log-scope"`，`macos.universal: true`）。因为 `package.json` 启用了 `"type": "module"`，配套脚本 `scripts/configure-updater.js`、`scripts/tauri-build.js`、`scripts/publish-desktop.js`、`scripts/set-version.js` 均为 ESM 实现（仅远端 `node -e` 清理脚本保持 CommonJS）。
+- 一键发布：`yarn run publish:desktop`（依次执行 `tauri:build`、`publish:manifest`、`publish:upload`）；也可分步运行 `yarn run tauri:build`、`yarn run publish:manifest`、`yarn run publish:upload`。macOS 下 `scripts/tauri-build.js` 默认设置 `CI=true` 跳过 Finder AppleScript，避免本地与 SSH 会话中 DMG 打包触发 `hdiutil: Resource busy`（如需覆盖可显式传 `CI=false`）。
+- 固定命名产物与原子上传：macOS 产出 `log-scope_darwin_universal.dmg`、`log-scope_darwin_universal.app.tar.gz`、`.sig` 与 `latest.json`（`platforms` 同时写入 `darwin-aarch64` 与 `darwin-x86_64`）；Windows 产出 `log-scope_windows_x86_64.msi`（或 `.exe`）、`.sig` 与 `latest.json`。上传脚本按 macOS `en0`/`en1` IPv4 是否匹配 `192.168.50.*` 自动选择 SSH 别名 `toolkit` 或 `toolkit_remote`（可通过 `DESKTOP_UPDATER_SSH_ALIAS` 覆盖），先以临时前缀上传至远端子目录，再逐个 `mv -f` 覆盖产物，最后一步 `mv -f` 切换 `latest.json`。
+- 版本号同步：`yarn run version:set <semver>` 同步修改 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`（以及可选 WiX 模板）；`yarn run patch` 保持可用。
+- 原生辅助脚本 `scripts/package-macos.sh`（`yarn run package:macos`）与 `scripts/package-windows.ps1`（`yarn run package:windows`）仍保留。
 
 图标资源由 `src-tauri/icons/icon.png` 生成，并已补齐 Tauri 打包需要的 `.icns`、`.ico` 和 PNG 尺寸资源。后续更换图标时统一执行 `yarn run icons:sync` 更新全部派生图标；该脚本内部等价于 `tauri icon src-tauri/icons/icon.png --output src-tauri/icons`。图标更新后需重新跑至少 macOS 打包 smoke test。
 
@@ -383,17 +384,20 @@ GitHub Actions 自动构建：
 
 ### 应用内自动更新
 
-- 采用 Tauri 官方 `tauri-plugin-updater`。应用启动时静默检查一次：发现新版本时只在菜单栏显示更新提示红点（`Help 🔴`），并把菜单项标注为 `Check for Updates (vX.Y.Z)`；不弹窗、不下载、不强制更新。用户点击菜单项后才进入下载与安装流程。除此之外不做后台轮询。实现位于 `src-tauri/src/update.rs`，菜单项注册与插件初始化在 `src-tauri/src/lib.rs`。
-- 更新清单固定指向 `https://github.com/backkom/log_scope/releases/latest/download/latest.json`；`release.yml` 在推送 `v*` 标签时由 `tauri-action` 生成并上传该文件，其中同时包含 macOS universal 与 Windows NSIS / MSI 的下载地址和 minisign 签名。
-- 检查到版本号高于当前应用版本后，下载更新包并覆盖安装：Windows 以 passive 模式运行 NSIS / MSI 安装器（NSIS 传 `/UPDATE` 与 `/R`），由安装器重启应用；macOS 原子替换 `.app` bundle（必要时弹出管理员授权），随后由 `app.restart()` 重启。
-- 更新包必须通过 `src-tauri/tauri.conf.json` 中 `plugins.updater.pubkey` 对应的 minisign 公钥校验，并启用 `requireSignedVersion`：签名中的版本必须与 `latest.json` 声明一致，防止被篡改的清单把旧包当作新版本下发。私钥只保存在本机 `~/.tauri/logscope.key` 与 GitHub Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，不得提交仓库。
-- 本地执行 `yarn run package:macos` / `yarn run package:windows` 时，脚本会把 `TAURI_SIGNING_PRIVATE_KEY_PATH` 或 `~/.tauri/logscope.key` 的内容放入 `TAURI_SIGNING_PRIVATE_KEY`（Tauri bundler 只读取该内容变量），并读取同目录 `.password` 作为 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。缺少签名密钥时打包直接失败，避免产出无法用于自动更新的安装包。
-- Rust 侧通过 `update-status` 事件推送 `checking / available / downloading / installing / up-to-date / error` 阶段和下载进度；前端只展示状态，不参与版本比较或安装决策。启动静默检查不会发送这些事件，只写入 `available_version` 并重建原生菜单。
-- 红点由两部分组成：`Help` 子菜单标题追加 `🔴`（无需展开菜单即可在菜单栏看到），菜单项使用 `IconMenuItem` 加红色圆点图标（与收藏颜色标签共用抗锯齿圆盘渲染）。手动检查返回“已是最新”时会清除红点；检查失败时保留已有红点。
-- 版本号必须同步更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json` 四处，标签使用同一语义版本（例如 `v0.1.2`）。`latest.json` 的 `version` 来自构建产物，版本未提升时不会触发更新。
-- `yarn run patch` 从 `package.json` 读取当前版本，验证上述四处版本一致后同步增加 patch 位；不自动创建 Git tag 或发布。
-- 首个带 updater 的版本为 0.1.1；更早的 0.1.0 客户端不含更新逻辑，只能手动升级一次，之后可从 0.1.1 起自动升级。
-- 暂不支持后台静默检查、beta / stable 更新通道、增量更新和版本回滚；更新失败时前端展示错误，并提示用户从 GitHub Releases 手动下载。
+- 采用 Tauri 官方 `tauri-plugin-updater` 与 `tauri-plugin-process`（仅在 `cfg(any(target_os = "macos", windows))` 依赖与初始化），更新端点由 `scripts/configure-updater.js` 自动同步为 `https://leafserver.work:9443/downloads/log-scope/{{target}}/latest.json`。
+- 支持**同版本号覆盖更新**：
+  1. `scripts/tauri-build.js` 在编译前生成唯一时间戳，注入 `DESKTOP_BUILD_TIME_UNIX` 与 `DESKTOP_PUB_DATE`（及 `DESKTOP_UPDATER_PUB_DATE`），并写入 `src-tauri/target/updater-build-info.json`。
+  2. `src-tauri/build.rs` 通过 `cargo:rerun-if-env-changed` 与 `cargo:rustc-env` 将构建时间戳固化进二进制，确保同版本重编时也会重新注入。
+  3. `scripts/publish-desktop.js manifest` 读取同一份 `updater-build-info.json` 写入 `latest.json` 的 `pub_date`（切勿跳过 `tauri:build` 单独跑 `publish:manifest`，否则会导致循环提示更新）。
+  4. 客户端先以 `Cache-Control: no-cache` 调用 `@tauri-apps/plugin-updater` 的 `check()` 检测更高 SemVer；若无更高版本，再调用 `get_desktop_build_info` 与 `get_desktop_latest_manifest_info` 比较时间戳，仅当归一化版本号一致且 `remoteMs > localMs`（严格大于）时判定为同版本新构建。
+- 前端更新逻辑集中在 `src/services/desktopUpdater.ts` 与 `src/DesktopUpdateStartupCheck.tsx`：
+  - 正式构建启动时自动静默检查（开发态 `import.meta.env.DEV` 跳过）；发现新版本或同版本新构建后弹窗提示，同步调用 `set_available_desktop_update` 更新菜单栏 `Help 🔴` 红点；确认后下载、验签、覆盖安装并调用 `relaunch()` 重启。
+  - 原生菜单 `Help → Check for Updates...` 通过 `menu-event` 触发同一弹窗进行手动检查；已为最新时展示本地与远端构建时间，并保留「强制覆盖重装」入口（调用 `force_desktop_reinstall`）。
+- Rust 侧位于 `src-tauri/src/update.rs`，暴露 `get_desktop_build_info`、`get_desktop_latest_manifest_info`、`force_desktop_reinstall`、`set_available_desktop_update` 四个命令（保持 `DesktopBuildInfo` / `DesktopLatestManifestInfo` 字段为默认 `snake_case`，与前端服务一致）。`get_desktop_latest_manifest_info` 与 `force_desktop_reinstall` 复用 `app.updater_builder().header("Cache-Control", "no-cache")?.version_comparator(|_, _| true)`，零硬编码 URL、无需额外引入 `reqwest`。重装期间通过 `desktop-update-progress` 事件节流回报进度，并由 RAII 锁防止并发安装。
+- 独立签名密钥对：已为本仓库生成专用 minisign 密钥，私钥位于 `src-tauri/updater-private.key`（已加入 `.gitignore`，严禁提交或与其他项目混用；如有密码可放 `src-tauri/updater-private.key.password` 或通过 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 注入），公钥写入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，并保持 `requireSignedVersion: true`。
+- 服务端防缓存要求：Nginx `/downloads/` 映射至 `/home/leaf/public_download/`，并对 `latest.json` 与固定命名产物返回 `Cache-Control: no-cache`（或 `no-store`），避免同版本覆盖后客户端读取旧清单或旧包导致验签失败。
+- 常用环境变量覆盖：`DESKTOP_UPDATER_BASE_URL`、`DESKTOP_UPDATER_REMOTE_DIR`、`DESKTOP_UPDATER_NOTES`、`DESKTOP_UPDATER_PUB_DATE`、`DESKTOP_UPDATER_SSH_ALIAS`、`DESKTOP_UPDATER_SKIP_CLEANUP=1`、`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+- 更新失败时弹窗展示原因并提示从 `https://leafserver.work:9443/downloads/log-scope/` 手动下载安装包。
 
 未签名产物的分发约束（README「安装与首次运行」一节的依据）：
 
